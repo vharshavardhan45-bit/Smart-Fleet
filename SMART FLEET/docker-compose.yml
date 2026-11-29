@@ -1,0 +1,193 @@
+name: smart-fleet
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: logifleet-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-2007mohith}
+      POSTGRES_DB: postgres
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - logifleet-net
+
+  eureka-server2:
+    build:
+      context: ./eureka-server2
+    image: logifleet/eureka-server2:latest
+    container_name: logifleet-eureka-server2
+    ports:
+      - "8761:8761"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8761/eureka/apps > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+    networks:
+      - logifleet-net
+
+  auth-service:
+    build:
+      context: ./auth-service
+    image: logifleet/auth-service:latest
+    container_name: logifleet-auth-service
+    ports:
+      - "8084:8084"
+    environment:
+      EUREKA_URL: http://eureka-server2:8761/eureka
+      EUREKA_PREFER_IP: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/auth_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-2007mohith}
+      JWT_SECRET: ${JWT_SECRET:-LogiFleetSecretKeyForJWTAuthentication123456789}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-3600000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      eureka-server2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8084"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - logifleet-net
+
+  vehicle-service:
+    build:
+      context: ./vehicle-service
+    image: logifleet/vehicle-service:latest
+    container_name: logifleet-vehicle-service
+    ports:
+      - "8081:8081"
+    environment:
+      EUREKA_URL: http://eureka-server2:8761/eureka
+      EUREKA_PREFER_IP: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/vehicle_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-2007mohith}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      eureka-server2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8081"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - logifleet-net
+
+  trip-service:
+    build:
+      context: ./trip-service
+    image: logifleet/trip-service:latest
+    container_name: logifleet-trip-service
+    ports:
+      - "8082:8082"
+    environment:
+      EUREKA_URL: http://eureka-server2:8761/eureka
+      EUREKA_PREFER_IP: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/trip_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-2007mohith}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      eureka-server2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8082"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - logifleet-net
+
+  maintenance-service:
+    build:
+      context: ./maintenance-service
+    image: logifleet/maintenance-service:latest
+    container_name: logifleet-maintenance-service
+    ports:
+      - "8083:8083"
+    environment:
+      EUREKA_URL: http://eureka-server2:8761/eureka
+      EUREKA_PREFER_IP: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/maintenance_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-2007mohith}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      eureka-server2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8083"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - logifleet-net
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+    image: logifleet/api-gateway:latest
+    container_name: logifleet-api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      EUREKA_URL: http://eureka-server2:8761/eureka
+      EUREKA_PREFER_IP: "true"
+    depends_on:
+      eureka-server2:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      vehicle-service:
+        condition: service_healthy
+      trip-service:
+        condition: service_healthy
+      maintenance-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+    networks:
+      - logifleet-net
+
+networks:
+  logifleet-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
